@@ -1,0 +1,1026 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>レポート自動採点ツール - 複数項目(3〜5問)一斉採点システム</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+    <!-- SheetJS (Excel .xlsx 読み込み・書き出し) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: '#f5f3ff',
+                            100: '#ede9fe',
+                            500: '#8b5cf6',
+                            600: '#7c3aed',
+                            700: '#6d28d9',
+                            800: '#5b21b6',
+                            900: '#4c1d95',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        .copyright-fixed {
+            position: fixed;
+            bottom: 12px;
+            right: 16px;
+            z-index: 9999;
+            background-color: rgba(15, 23, 42, 0.85);
+            color: #ffffff;
+            font-size: 11px;
+            padding: 6px 14px;
+            border-radius: 9999px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+            backdrop-filter: blur(4px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+
+        @media print {
+            @page { size: A4 portrait; margin: 5mm; }
+            html, body { background: white !important; color: black !important; font-size: 9pt; margin: 0 !important; padding: 0 !important; }
+            header, nav, .no-print, .copyright-fixed, #autosave-indicator { display: none !important; }
+            .student-a4-page {
+                page-break-after: always !important;
+                break-after: page !important;
+                page-break-inside: avoid !important;
+                box-sizing: border-box !important;
+                height: 278mm !important;
+                max-height: 278mm !important;
+                padding: 5mm !important;
+                border: 2px solid #000 !important;
+                margin: 0 auto !important;
+                display: flex !important;
+                flex-direction: column !important;
+                justify-content: space-between !important;
+                overflow: hidden !important;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen font-sans pb-20">
+
+    <!-- ヘッダー -->
+    <header class="bg-gradient-to-r from-brand-900 via-brand-800 to-brand-700 text-white shadow-md sticky top-0 z-40 border-b border-brand-600">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap justify-between items-center gap-3">
+            <div class="flex items-center space-x-3">
+                <div class="bg-white/10 p-2.5 rounded-2xl backdrop-blur-md border border-white/20">
+                    <i class="fa-solid fa-file-pen text-2xl sm:text-3xl text-purple-200"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h1 class="text-xl sm:text-2xl font-black tracking-tight">レポート自動採点ツール</h1>
+                        <span id="autosave-indicator" class="opacity-0 transition-opacity duration-300 bg-emerald-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
+                            <i class="fa-solid fa-cloud-arrow-up"></i> 自動保存済
+                        </span>
+                    </div>
+                    <p class="text-xs text-purple-200 mt-0.5">複数項目（3〜5問）一斉自動採点 ＆ 個人レポート評価表発行システム</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 no-print flex-wrap">
+                <button onclick="saveAllDataToFile()" class="bg-white/10 hover:bg-white/20 text-white text-xs font-bold px-3 py-2 rounded-xl transition flex items-center gap-1.5 border border-white/20">
+                    <i class="fa-solid fa-download"></i> <span>保存 (JSON)</span>
+                </button>
+                <button onclick="document.getElementById('restore-file-input').click()" class="bg-white/10 hover:bg-white/20 text-white text-xs font-bold px-3 py-2 rounded-xl transition flex items-center gap-1.5 border border-white/20">
+                    <i class="fa-solid fa-upload"></i> <span>復元</span>
+                </button>
+                <input type="file" id="restore-file-input" accept=".json" onchange="restoreAllDataFromFile(event)" class="hidden">
+
+                <button onclick="clearAllStoredData()" class="bg-rose-600/80 hover:bg-rose-600 text-white text-xs font-bold px-2.5 py-2 rounded-xl transition flex items-center gap-1">
+                    <i class="fa-solid fa-rotate-left"></i> <span>初期化</span>
+                </button>
+
+                <button onclick="switchTab('print'); setTimeout(() => window.print(), 300);" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-sm transition flex items-center gap-1.5">
+                    <i class="fa-solid fa-print"></i> <span>印刷 / PDF</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        <!-- タブナビゲーション -->
+        <div class="bg-white rounded-2xl p-1.5 shadow-sm border border-slate-200 flex flex-wrap sm:flex-nowrap gap-1 no-print">
+            <button id="tab-btn-roster" onclick="switchTab('roster')" class="tab-btn flex-1 py-3 px-3 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition bg-brand-600 text-white shadow-sm">
+                <i class="fa-solid fa-address-book"></i>
+                <span>① 生徒名簿連携</span>
+                <span id="badge-roster-count" class="bg-brand-100 text-brand-800 text-xs px-2 py-0.5 rounded-full font-black">0名</span>
+            </button>
+            <button id="tab-btn-grading" onclick="switchTab('grading')" class="tab-btn flex-1 py-3 px-3 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition text-slate-600 hover:bg-slate-100">
+                <i class="fa-solid fa-list-check"></i>
+                <span>② レポート読込＆一斉採点</span>
+            </button>
+            <button id="tab-btn-print" onclick="switchTab('print')" class="tab-btn flex-1 py-3 px-3 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition text-slate-600 hover:bg-slate-100">
+                <i class="fa-solid fa-print"></i>
+                <span>③ 個人レポート印刷 / Excel</span>
+            </button>
+        </div>
+
+        <!-- ================= タブ1: 生徒名簿連携 ================= -->
+        <section id="tab-content-roster" class="tab-content space-y-6 no-print">
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5">
+                <div class="border-b border-slate-100 pb-3 flex flex-wrap justify-between items-center gap-2">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                            <i class="fa-solid fa-address-book text-brand-600"></i> 生徒名簿登録
+                        </h2>
+                        <p class="text-xs text-slate-500 mt-1">「クラス」「出席番号」「氏名」「メールアドレス」を登録すると、フォーム入力時の間違い（不一致）を赤色で自動検知します。</p>
+                    </div>
+                    <select id="roster-class-filter" onchange="updateRosterUI()" class="p-1.5 border border-slate-300 rounded-xl text-xs font-bold outline-none bg-slate-50">
+                        <option value="all">すべてのクラス</option>
+                    </select>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div onclick="document.getElementById('roster-file-input').click()" class="border-2 border-dashed border-brand-300 bg-brand-50/50 hover:bg-brand-100/50 transition rounded-2xl p-6 text-center cursor-pointer flex flex-col items-center justify-center">
+                        <i class="fa-solid fa-file-excel text-4xl text-brand-600 mb-2"></i>
+                        <p class="text-sm font-bold text-slate-700">名簿ファイル（.xlsx / .csv）をドロップ</p>
+                        <input type="file" id="roster-file-input" accept=".xlsx, .csv, .tsv" onchange="handleRosterFile(event)" class="hidden">
+                    </div>
+                    <div class="space-y-2">
+                        <label class="block text-xs font-bold text-slate-700">直接コピペ（クラス / 番号 / 氏名 / メール）</label>
+                        <textarea id="roster-paste-input" rows="5" placeholder="1年1組	1	相田 翔太	s2026001@school.ed.jp" class="w-full p-3 border border-slate-300 rounded-xl text-xs font-mono outline-none focus:ring-2 focus:ring-brand-500"></textarea>
+                        <button onclick="processRosterPastedText()" class="w-full bg-brand-600 hover:bg-brand-700 text-white font-bold py-2 rounded-xl text-xs transition">名簿テキストを登録する</button>
+                    </div>
+                </div>
+
+                <div class="pt-4 border-t border-slate-100">
+                    <div class="flex justify-between items-center mb-3">
+                        <h3 class="font-bold text-slate-800 text-sm">登録済み名簿 (<span id="roster-table-count">0</span>名)</h3>
+                        <button onclick="clearRoster()" class="text-xs text-rose-600 hover:text-rose-800 font-bold"><i class="fa-solid fa-trash"></i> クリア</button>
+                    </div>
+                    <div class="max-h-60 overflow-y-auto rounded-xl border border-slate-200">
+                        <table class="w-full text-left text-xs">
+                            <thead class="sticky top-0 bg-slate-100 border-b border-slate-200 font-bold text-slate-700">
+                                <tr>
+                                    <th class="p-2.5 w-14 text-center">No</th>
+                                    <th class="p-2.5 w-24 text-center">クラス</th>
+                                    <th class="p-2.5 w-16 text-center">番号</th>
+                                    <th class="p-2.5">氏名</th>
+                                    <th class="p-2.5">メールアドレス</th>
+                                </tr>
+                            </thead>
+                            <tbody id="roster-table-body" class="divide-y divide-slate-200">
+                                <tr><td colspan="5" class="p-4 text-center text-slate-400">名簿データがありません</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= タブ2: レポート読込＆一斉採点 ================= -->
+        <section id="tab-content-grading" class="tab-content hidden space-y-6 no-print">
+
+            <!-- レポート（授業）切り替えバー -->
+            <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-2 overflow-x-auto py-1" id="report-tabs-container"></div>
+                <button onclick="addNewReport()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 shadow-sm">
+                    <i class="fa-solid fa-plus"></i> <span>新しいレポートを追加</span>
+                </button>
+            </div>
+
+            <!-- 読込エリア -->
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5">
+                <div class="flex flex-wrap justify-between items-center border-b border-slate-100 pb-3 gap-3">
+                    <div class="flex items-center gap-2">
+                        <i class="fa-solid fa-file-lines text-brand-600 text-lg"></i>
+                        <input type="text" id="report-title-input" onchange="updateCurrentReportTitle(this.value)" class="text-base sm:text-lg font-bold text-slate-800 border-b border-dashed border-slate-300 focus:border-brand-500 outline-none px-1" placeholder="レポート名（例：第1回 情報モラル課題）">
+                    </div>
+                    <button onclick="deleteCurrentReport()" class="text-xs text-rose-500 hover:text-rose-700 font-bold flex items-center gap-1">
+                        <i class="fa-solid fa-trash-can"></i> このレポートを削除
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div onclick="document.getElementById('report-file-input').click()" class="border-2 border-dashed border-brand-300 bg-brand-50/50 hover:bg-brand-100/50 transition rounded-2xl p-5 text-center cursor-pointer flex flex-col items-center justify-center">
+                        <i class="fa-solid fa-file-circle-plus text-3xl text-brand-600 mb-2"></i>
+                        <p class="text-xs sm:text-sm font-bold text-slate-700">Googleフォーム回答 (.xlsx / .csv) をドロップ</p>
+                        <p class="text-[11px] text-slate-400 mt-1">基本6列（日時・メール・学年・組・番号・氏名）＋ 回答項目（3〜5列）を自動認識</p>
+                        <input type="file" id="report-file-input" accept=".xlsx, .csv, .tsv" onchange="handleReportFile(event)" class="hidden">
+                    </div>
+                    <div class="space-y-2">
+                        <label class="block text-xs font-bold text-slate-700">直接貼り付け（各列の1行目「」内から項目ごとのキーワードを自動抽出）</label>
+                        <textarea id="report-paste-input" rows="4" placeholder="タイムスタンプ	メール	学年	組	番号	氏名	項目1「キーワードA」	項目2「キーワードB」	項目3「キーワードC」..." class="w-full p-2.5 border border-slate-300 rounded-xl text-xs font-mono outline-none focus:ring-2 focus:ring-brand-500"></textarea>
+                        <button onclick="processReportPastedText()" class="w-full bg-brand-600 hover:bg-brand-700 text-white font-bold py-2 rounded-xl text-xs transition">一括自動採点を実行する</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 共通採点ルール ＆ 項目別キーワード設定 -->
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5">
+                <div class="flex justify-between items-center border-b border-slate-100 pb-3">
+                    <h3 class="font-bold text-slate-800 text-sm flex items-center gap-2">
+                        <i class="fa-solid fa-sliders text-brand-600"></i> 全項目共通の採点ルール（文字数・キーワード）＆ 項目別キーワード
+                    </h3>
+                    <button onclick="saveAndApplyRules()" class="bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold py-2 px-3.5 rounded-xl transition shadow-sm">
+                        ルールを保存して全項目を再採点
+                    </button>
+                </div>
+
+                <!-- 項目ごとのキーワード設定欄（動的生成） -->
+                <div class="space-y-2">
+                    <div class="flex justify-between items-center">
+                        <span class="text-xs font-bold text-brand-900">各質問項目の設定（現在 <span id="item-count-badge">3</span> 項目）</span>
+                        <div class="flex gap-2">
+                            <button onclick="addReportItem()" class="text-xs bg-brand-100 hover:bg-brand-200 text-brand-800 font-bold px-2.5 py-1 rounded-lg">+ 項目追加(最大5)</button>
+                            <button onclick="removeLastReportItem()" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-2.5 py-1 rounded-lg">- 末尾削除</button>
+                        </div>
+                    </div>
+                    <div id="report-items-config" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+                </div>
+
+                <!-- 共通：文字数ルール ＆ キーワード数ルール -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs pt-2 border-t border-slate-100">
+                    <div class="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-2">
+                        <div class="flex justify-between items-center">
+                            <span class="font-bold text-slate-800">【1項目あたり】文字数ルール</span>
+                            <button onclick="addCharRule()" class="text-brand-600 font-bold hover:underline">+ 段階追加</button>
+                        </div>
+                        <div id="char-rules-list" class="space-y-1.5"></div>
+                        <div class="pt-2 border-t border-slate-200 flex items-center gap-2">
+                            <span>その他 ➔</span>
+                            <input type="number" id="char-default-score" value="1" class="w-14 p-1 border rounded text-center font-bold"> 点
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-2">
+                        <div class="flex justify-between items-center">
+                            <span class="font-bold text-slate-800">【1項目あたり】キーワード数ルール</span>
+                            <button onclick="addKwRule()" class="text-emerald-600 font-bold hover:underline">+ 段階追加</button>
+                        </div>
+                        <div id="kw-rules-list" class="space-y-1.5"></div>
+                        <div class="pt-2 border-t border-slate-200 flex items-center gap-2">
+                            <span>その他 ➔</span>
+                            <input type="number" id="kw-default-score" value="0" class="w-14 p-1 border rounded text-center font-bold"> 点
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 総合評価ルール（全項目合計点に対する評価） -->
+                <div class="bg-amber-50/70 border border-amber-200 p-4 rounded-xl space-y-2 text-xs">
+                    <div class="flex justify-between items-center">
+                        <span class="font-bold text-amber-900">【全項目 合計点】に対する評価記号（A°, A, B°, B, C°, C）</span>
+                        <button onclick="addGradeRule()" class="text-amber-700 font-bold hover:underline">+ 段階追加</button>
+                    </div>
+                    <div id="grade-rules-list" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2 pt-1"></div>
+                    <div class="pt-2 border-t border-amber-200 flex items-center gap-2">
+                        <span>その他 ➔</span>
+                        <input type="text" id="grade-default-mark" value="C" class="w-16 p-1 border rounded text-center font-bold">
+                    </div>
+                </div>
+            </div>
+
+            <!-- 採点結果一覧 -->
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+                <div class="flex flex-wrap justify-between items-center gap-3">
+                    <div class="flex items-center gap-3">
+                        <h3 class="font-bold text-slate-800 text-sm">レポート一斉採点結果</h3>
+                        <select id="grading-class-filter" onchange="renderGradingTable()" class="p-1.5 border border-slate-300 rounded-xl text-xs font-bold bg-slate-50 outline-none">
+                            <option value="all">すべてのクラス</option>
+                        </select>
+                    </div>
+                    <div class="flex gap-2">
+                        <button onclick="exportReportCSV('teacher')" class="bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition">
+                            <i class="fa-solid fa-file-csv"></i> 教員用詳細CSV
+                        </button>
+                        <button onclick="exportReportCSV('student')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition">
+                            <i class="fa-solid fa-file-export"></i> 生徒用評価CSV
+                        </button>
+                    </div>
+                </div>
+
+                <!-- アラートバナー -->
+                <div id="mismatch-alert-box" class="hidden bg-red-50 border-2 border-red-400 p-3 rounded-2xl text-red-900 text-xs font-bold flex items-center gap-2">
+                    <i class="fa-solid fa-user-xmark text-red-600 text-base"></i>
+                    <span id="mismatch-count-msg"></span>
+                </div>
+                <div id="duplicate-alert-box" class="hidden bg-rose-50 border-2 border-rose-300 p-3 rounded-2xl flex flex-wrap justify-between items-center gap-3">
+                    <span id="dup-count-msg" class="text-rose-900 text-xs font-bold"></span>
+                    <button onclick="autoDeduplicateKeepLatest()" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition">最新回答のみ残して重複削除</button>
+                </div>
+
+                <div class="overflow-x-auto max-h-[520px] overflow-y-auto rounded-xl border border-slate-200">
+                    <table class="w-full text-left text-xs border-collapse">
+                        <thead id="grading-table-head" class="sticky top-0 bg-slate-100 z-10 font-bold text-slate-700 border-b border-slate-200"></thead>
+                        <tbody id="grading-table-body" class="divide-y divide-slate-200"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= タブ3: 個人レポート印刷 / Excel出力 ================= -->
+        <section id="tab-content-print" class="tab-content hidden space-y-6">
+            <div class="no-print bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap justify-between items-center gap-3">
+                <div class="flex items-center gap-3">
+                    <label class="text-xs font-bold text-slate-700">出力クラス:</label>
+                    <select id="print-class-filter" onchange="renderPrintCards()" class="p-2 border border-slate-300 rounded-xl text-xs font-bold bg-slate-50 outline-none">
+                        <option value="all">すべてのクラス</option>
+                    </select>
+                </div>
+                <div class="flex gap-2">
+                    <button onclick="exportReportExcel()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-xl text-xs transition flex items-center gap-1.5 shadow-sm">
+                        <i class="fa-solid fa-file-excel"></i> <span>Excel出力 (1人1シート)</span>
+                    </button>
+                    <button onclick="window.print()" class="bg-brand-600 hover:bg-brand-700 text-white font-bold px-5 py-2 rounded-xl text-xs transition flex items-center gap-1.5 shadow-sm">
+                        <i class="fa-solid fa-print"></i> <span>A4 印刷 / PDF保存</span>
+                    </button>
+                </div>
+            </div>
+
+            <div id="print-cards-container" class="space-y-8"></div>
+        </section>
+
+    </main>
+
+    <footer class="copyright-fixed select-none">
+        <i class="fa-regular fa-copyright"></i> 2026 Report Auto Grader
+    </footer>
+
+    <script>
+        let roster = {};
+        let reports = [];
+        let activeReportId = null;
+
+        const STORAGE_KEY = 'multi_item_report_grader_v1';
+        let autoSaveTimer = null;
+
+        window.onload = function() {
+            const loaded = loadFromLocalStorage();
+            if (!loaded || reports.length === 0) {
+                addNewReport("第1回 レポート課題", false);
+            }
+            updateAllClassDropdowns();
+            updateRosterUI();
+            switchTab('roster');
+        };
+
+        function saveToLocalStorage() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({ roster, reports }));
+                const badge = document.getElementById('autosave-indicator');
+                if (badge) {
+                    badge.classList.remove('opacity-0');
+                    badge.classList.add('opacity-100');
+                    clearTimeout(autoSaveTimer);
+                    autoSaveTimer = setTimeout(() => { badge.classList.remove('opacity-100'); badge.classList.add('opacity-0'); }, 1500);
+                }
+            } catch (e) { console.error(e); }
+        }
+
+        function loadFromLocalStorage() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (!raw) return false;
+                const obj = JSON.parse(raw);
+                if (obj.roster) roster = obj.roster;
+                if (obj.reports && Array.isArray(obj.reports)) reports = obj.reports;
+                if (reports.length > 0) activeReportId = reports[0].id;
+                return true;
+            } catch (e) { return false; }
+        }
+
+        function clearAllStoredData() {
+            if (confirm('保存されているすべてのデータ（名簿・レポート）を消去して初期化しますか？')) {
+                localStorage.removeItem(STORAGE_KEY);
+                location.reload();
+            }
+        }
+
+        function switchTab(name) {
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.classList.remove('bg-brand-600', 'text-white', 'shadow-sm');
+                btn.classList.add('text-slate-600', 'hover:bg-slate-100');
+            });
+            document.getElementById(`tab-content-${name}`).classList.remove('hidden');
+            const activeBtn = document.getElementById(`tab-btn-${name}`);
+            activeBtn.classList.remove('text-slate-600', 'hover:bg-slate-100');
+            activeBtn.classList.add('bg-brand-600', 'text-white', 'shadow-sm');
+
+            if (name === 'grading') renderGradingView();
+            if (name === 'print') renderPrintCards();
+        }
+
+        // --- 正規化ヘルパー ---
+        function normalizeClassStr(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/[０-９Ａ-Ｚａ-ｚ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+                .replace(/\s+/g, '').replace(/年/g, '-').replace(/組$/g, '').replace(/--+/g, '-');
+        }
+        function normalizeNameStr(str) {
+            if (!str) return '';
+            return String(str).replace(/[\s ]+/g, '').toLowerCase();
+        }
+        function escapeHTML(str) {
+            if (!str) return '';
+            return String(str).replace(/[&<>'"]/g, t => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[t] || t));
+        }
+
+        // --- 名簿管理 ---
+        function getAllStudentsOrdered(filterClass = 'all') {
+            let emails = new Set(Object.keys(roster));
+            reports.forEach(rep => rep.responses.forEach(r => { if (r.email) emails.add(r.email.toLowerCase()); }));
+
+            let list = Array.from(emails).map((email, idx) => {
+                const info = roster[email] || { name: email, className: '1組', studentNo: idx + 1 };
+                return { email, name: info.name || email, className: info.className || '1組', studentNo: parseInt(info.studentNo, 10) || (idx + 1) };
+            });
+
+            list.sort((a, b) => {
+                const c = a.className.localeCompare(b.className, 'ja', { numeric: true });
+                return c !== 0 ? c : (a.studentNo - b.studentNo);
+            });
+            list.forEach((s, i) => s.num = i + 1);
+            return filterClass === 'all' ? list : list.filter(s => s.className === filterClass);
+        }
+
+        function updateAllClassDropdowns() {
+            const classes = [...new Set(getAllStudentsOrdered('all').map(s => s.className))].sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
+            ['roster-class-filter', 'grading-class-filter', 'print-class-filter'].forEach(id => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                const cur = el.value;
+                el.innerHTML = `<option value="all">すべてのクラス (${classes.length}クラス)</option>`;
+                classes.forEach(c => {
+                    const opt = document.createElement('option');
+                    opt.value = c; opt.textContent = c;
+                    if (c === cur) opt.selected = true;
+                    el.appendChild(opt);
+                });
+            });
+        }
+
+        // 配列（行データ）から名簿を取り込む（カンマ・改行ズレ防止）
+        function processRosterRows(rows) {
+            let count = 0;
+            rows.forEach((cols, idx) => {
+                if (!Array.isArray(cols)) return;
+                const strCols = cols.map(c => c == null ? '' : String(c).trim());
+                if (strCols.every(c => !c)) return;
+                const lineStr = strCols.join(' ');
+                if (idx === 0 && (lineStr.includes('メール') || lineStr.includes('氏名') || lineStr.includes('クラス'))) return;
+
+                const emailIdx = strCols.findIndex(c => c.includes('@'));
+                if (emailIdx === -1) return;
+                const email = strCols[emailIdx].toLowerCase();
+                strCols.splice(emailIdx, 1);
+                const rest = strCols.filter(Boolean);
+
+                let name = '', className = '', studentNo = null;
+                rest.forEach(col => {
+                    if (!studentNo && /^\d{1,3}$/.test(col)) studentNo = parseInt(col, 10);
+                    else if (!className && (col.includes('組') || col.includes('年') || /^[1-9]-[1-9]$/.test(col))) className = col;
+                    else if (!name) name = col;
+                });
+                roster[email] = { name: name || email, className: className || '1組', studentNo: studentNo || (Object.keys(roster).length + 1) };
+                count++;
+            });
+            updateAllClassDropdowns(); updateRosterUI(); saveToLocalStorage();
+            return count;
+        }
+
+        function processRosterPastedText() {
+            const el = document.getElementById('roster-paste-input');
+            if (!el.value.trim()) return;
+            const rows = el.value.split(/\r?\n/).map(line => {
+                let cols = line.split('\t');
+                if (cols.length < 2) cols = line.split(',');
+                if (cols.length < 2) cols = line.trim().split(/\s+/);
+                return cols;
+            });
+            alert(`${processRosterRows(rows)}名の名簿を登録しました！`);
+            el.value = '';
+        }
+
+        function handleRosterFile(e) {
+            const file = e.target.files[0]; if (!file) return;
+            const reader = new FileReader();
+            reader.onload = evt => {
+                const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+                const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
+                alert(`${processRosterRows(rows)}名の名簿を登録しました！`);
+                e.target.value = '';
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function updateRosterUI() {
+            const students = getAllStudentsOrdered(document.getElementById('roster-class-filter').value);
+            document.getElementById('badge-roster-count').innerText = `${getAllStudentsOrdered('all').length}名`;
+            document.getElementById('roster-table-count').innerText = students.length;
+            const tbody = document.getElementById('roster-table-body');
+            tbody.innerHTML = students.length === 0
+                ? `<tr><td colspan="5" class="p-4 text-center text-slate-400">名簿データがありません</td></tr>`
+                : students.map(s => `<tr class="hover:bg-slate-50"><td class="p-2.5 text-center text-slate-400">${s.num}</td><td class="p-2.5 text-center font-bold">${escapeHTML(s.className)}</td><td class="p-2.5 text-center font-bold text-brand-700">${s.studentNo}番</td><td class="p-2.5 font-bold">${escapeHTML(s.name)}</td><td class="p-2.5 font-mono text-slate-600">${escapeHTML(s.email)}</td></tr>`).join('');
+        }
+        function clearRoster() {
+            if (confirm('名簿をすべてクリアしますか？')) { roster = {}; updateAllClassDropdowns(); updateRosterUI(); saveToLocalStorage(); }
+        }
+
+        // --- レポート管理 ---
+        function getActiveReport() { return reports.find(r => r.id === activeReportId) || reports[0]; }
+
+        function addNewReport(title, refresh = true) {
+            const id = 'rep_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4);
+            reports.push({
+                id,
+                title: title || `第${reports.length + 1}回 レポート`,
+                items: [
+                    { label: '項目1', keywords: [] },
+                    { label: '項目2', keywords: [] },
+                    { label: '項目3', keywords: [] }
+                ],
+                charLevels: [{ min: 100, score: 5 }, { min: 60, score: 4 }, { min: 30, score: 2 }],
+                charDefaultScore: 1,
+                kwLevels: [{ count: 3, score: 5 }, { count: 2, score: 4 }, { count: 1, score: 2 }],
+                kwDefaultScore: 0,
+                gradeLevels: [
+                    { minScore: 27, mark: 'A°' },
+                    { minScore: 23, mark: 'A' },
+                    { minScore: 19, mark: 'B°' },
+                    { minScore: 15, mark: 'B' },
+                    { minScore: 10, mark: 'C°' }
+                ],
+                gradeDefaultMark: 'C',
+                responses: []
+            });
+            activeReportId = id;
+            saveToLocalStorage();
+            if (refresh) renderGradingView();
+        }
+
+        function deleteCurrentReport() {
+            if (reports.length <= 1) { alert('最低1つのレポートが必要です。'); return; }
+            if (confirm('このレポートを削除しますか？')) {
+                reports = reports.filter(r => r.id !== activeReportId);
+                activeReportId = reports[0].id;
+                saveToLocalStorage();
+                renderGradingView();
+            }
+        }
+
+        function updateCurrentReportTitle(val) {
+            const rep = getActiveReport();
+            rep.title = val || '無題のレポート';
+            renderReportTabs();
+            saveToLocalStorage();
+        }
+
+        function renderReportTabs() {
+            const c = document.getElementById('report-tabs-container');
+            c.innerHTML = '';
+            reports.forEach(rep => {
+                const btn = document.createElement('button');
+                btn.className = `px-3.5 py-1.5 rounded-xl font-bold text-xs transition flex items-center gap-1.5 ${rep.id === activeReportId ? 'bg-brand-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`;
+                btn.innerHTML = `<i class="fa-solid fa-file-lines"></i> <span>${escapeHTML(rep.title)}</span> <span class="bg-white/20 px-1.5 rounded-full text-[10px]">${rep.responses.length}</span>`;
+                btn.onclick = () => { activeReportId = rep.id; renderGradingView(); };
+                c.appendChild(btn);
+            });
+        }
+
+        function addReportItem() {
+            const rep = getActiveReport();
+            if (rep.items.length >= 5) { alert('項目は最大5つまでです。'); return; }
+            rep.items.push({ label: `項目${rep.items.length + 1}`, keywords: [] });
+            saveToLocalStorage();
+            renderGradingView();
+        }
+
+        function removeLastReportItem() {
+            const rep = getActiveReport();
+            if (rep.items.length <= 1) return;
+            rep.items.pop();
+            saveToLocalStorage();
+            renderGradingView();
+        }
+
+        function renderGradingView() {
+            renderReportTabs();
+            const rep = getActiveReport();
+            document.getElementById('report-title-input').value = rep.title;
+            document.getElementById('item-count-badge').innerText = rep.items.length;
+
+            // 項目別キーワードUI
+            const itemBox = document.getElementById('report-items-config');
+            itemBox.innerHTML = rep.items.map((it, i) => `
+                <div class="bg-brand-50/60 border border-brand-200 p-3 rounded-xl space-y-1.5 text-xs">
+                    <input type="text" value="${escapeHTML(it.label)}" onchange="getActiveReport().items[${i}].label=this.value; saveToLocalStorage();" class="w-full font-bold text-brand-900 bg-transparent border-b border-brand-200 outline-none pb-0.5" placeholder="項目名">
+                    <input type="text" value="${escapeHTML((it.keywords || []).join(', '))}" onchange="getActiveReport().items[${i}].keywords=this.value.split(',').map(s=>s.trim()).filter(Boolean); saveToLocalStorage();" class="w-full p-1.5 border border-slate-300 rounded-lg bg-white outline-none" placeholder="指定キーワード（カンマ区切り）">
+                </div>
+            `).join('');
+
+            // 共通ルールUI
+            document.getElementById('char-rules-list').innerHTML = rep.charLevels.map((lvl, i) => `
+                <div class="flex items-center gap-2">
+                    <input type="number" value="${lvl.min}" onchange="getActiveReport().charLevels[${i}].min=parseInt(this.value)||0; saveToLocalStorage();" class="w-16 p-1 border rounded text-center font-bold">
+                    <span>字以上 ➔</span>
+                    <input type="number" value="${lvl.score}" onchange="getActiveReport().charLevels[${i}].score=parseInt(this.value)||0; saveToLocalStorage();" class="w-12 p-1 border rounded text-center font-bold bg-blue-50">
+                    <span>点</span>
+                    <button onclick="getActiveReport().charLevels.splice(${i},1); renderGradingView(); saveToLocalStorage();" class="text-rose-500 ml-auto"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+            `).join('');
+            document.getElementById('char-default-score').value = rep.charDefaultScore;
+
+            document.getElementById('kw-rules-list').innerHTML = rep.kwLevels.map((lvl, i) => `
+                <div class="flex items-center gap-2">
+                    <input type="number" value="${lvl.count}" onchange="getActiveReport().kwLevels[${i}].count=parseInt(this.value)||0; saveToLocalStorage();" class="w-16 p-1 border rounded text-center font-bold">
+                    <span>個以上 ➔</span>
+                    <input type="number" value="${lvl.score}" onchange="getActiveReport().kwLevels[${i}].score=parseInt(this.value)||0; saveToLocalStorage();" class="w-12 p-1 border rounded text-center font-bold bg-emerald-50">
+                    <span>点</span>
+                    <button onclick="getActiveReport().kwLevels.splice(${i},1); renderGradingView(); saveToLocalStorage();" class="text-rose-500 ml-auto"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+            `).join('');
+            document.getElementById('kw-default-score').value = rep.kwDefaultScore;
+
+            document.getElementById('grade-rules-list').innerHTML = rep.gradeLevels.map((lvl, i) => `
+                <div class="bg-white p-2 rounded border border-amber-200 flex items-center justify-between gap-1">
+                    <span><input type="number" value="${lvl.minScore}" onchange="getActiveReport().gradeLevels[${i}].minScore=parseInt(this.value)||0; saveToLocalStorage();" class="w-12 p-0.5 border rounded text-center font-bold">点 ➔</span>
+                    <input type="text" value="${escapeHTML(lvl.mark)}" onchange="getActiveReport().gradeLevels[${i}].mark=this.value; saveToLocalStorage();" class="w-12 p-0.5 border rounded text-center font-black text-amber-600">
+                    <button onclick="getActiveReport().gradeLevels.splice(${i},1); renderGradingView(); saveToLocalStorage();" class="text-rose-500"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+            `).join('');
+            document.getElementById('grade-default-mark').value = rep.gradeDefaultMark;
+
+            renderGradingTable();
+        }
+
+        function addCharRule() { getActiveReport().charLevels.push({ min: 20, score: 2 }); renderGradingView(); saveToLocalStorage(); }
+        function addKwRule() { getActiveReport().kwLevels.push({ count: 1, score: 2 }); renderGradingView(); saveToLocalStorage(); }
+        function addGradeRule() { getActiveReport().gradeLevels.push({ minScore: 8, mark: 'C°' }); renderGradingView(); saveToLocalStorage(); }
+
+        function saveAndApplyRules() {
+            const rep = getActiveReport();
+            rep.charDefaultScore = parseInt(document.getElementById('char-default-score').value) || 0;
+            rep.kwDefaultScore = parseInt(document.getElementById('kw-default-score').value) || 0;
+            rep.gradeDefaultMark = document.getElementById('grade-default-mark').value || 'C';
+            rep.charLevels.sort((a, b) => b.min - a.min);
+            rep.kwLevels.sort((a, b) => b.count - a.count);
+            rep.gradeLevels.sort((a, b) => b.minScore - a.minScore);
+            rep.responses.forEach(r => evaluateReportResponse(rep, r));
+            saveToLocalStorage();
+            renderGradingTable();
+            alert('ルールを保存して全項目を再採点しました！');
+        }
+
+        // --- 1行の回答（複数項目）を共通基準で一斉採点 ---
+        function evaluateReportResponse(rep, resp) {
+            let total = 0;
+            resp.evals = rep.items.map((item, idx) => {
+                const text = (resp.texts[idx] || '').trim();
+                const charCount = text.length;
+                let charScore = rep.charDefaultScore;
+                for (const lvl of rep.charLevels) {
+                    if (charCount >= lvl.min) { charScore = lvl.score; break; }
+                }
+
+                let kwCount = 0;
+                (item.keywords || []).forEach(kw => {
+                    if (kw && text.includes(kw)) kwCount++;
+                });
+                let kwScore = rep.kwDefaultScore;
+                for (const lvl of rep.kwLevels) {
+                    if (kwCount >= lvl.count) { kwScore = lvl.score; break; }
+                }
+
+                const subTotal = charScore + kwScore;
+                total += subTotal;
+                return { charCount, charScore, kwCount, kwScore, subTotal };
+            });
+
+            if (!resp.isManual) {
+                resp.totalScore = total;
+                let mark = rep.gradeDefaultMark;
+                for (const lvl of rep.gradeLevels) {
+                    if (total >= lvl.minScore) { mark = lvl.mark; break; }
+                }
+                resp.gradeMark = mark;
+            }
+        }
+
+        // --- 読み込み処理（配列直接取得でカンマ・改行ズレ完全防止） ---
+        function handleReportFile(e) {
+            const file = e.target.files[0]; if (!file) return;
+            const reader = new FileReader();
+            reader.onload = evt => {
+                const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+                const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
+                processReportRows(rows);
+                e.target.value = '';
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function processReportPastedText() {
+            const el = document.getElementById('report-paste-input');
+            if (!el.value.trim()) return;
+            const rows = el.value.split(/\r?\n/).filter(l => l.trim()).map(line => {
+                let cols = line.split('\t');
+                if (cols.length < 2) cols = line.split(',');
+                return cols;
+            });
+            processReportRows(rows);
+            el.value = '';
+        }
+
+        function processReportRows(rows) {
+            const rep = getActiveReport();
+            let imported = [];
+            let mismatchCount = 0;
+
+            rows.forEach((cols, idx) => {
+                if (!Array.isArray(cols)) return;
+                const strCols = cols.map(c => c == null ? '' : String(c).trim());
+                if (strCols.every(c => !c)) return;
+
+                const headerStr = strCols.join(' ');
+                const isHeader = idx === 0 && (headerStr.includes('タイムスタンプ') || headerStr.includes('メール') || headerStr.includes('学年'));
+                if (isHeader) {
+                    const itemCols = strCols.slice(6, 11);
+                    if (itemCols.length > 0) {
+                        rep.items = itemCols.map((cleanH, i) => {
+                            const matches = cleanH.match(/「([^」]+)」/g);
+                            const kws = matches ? [...new Set(matches.map(m => m.replace(/[「」]/g, '').trim()).filter(Boolean))] : [];
+                            const shortLabel = cleanH.length > 14 ? `項目${i + 1}: ${cleanH.slice(0, 12)}…` : (cleanH || `項目${i + 1}`);
+                            return { label: shortLabel, keywords: kws };
+                        });
+                    }
+                    return;
+                }
+
+                if (strCols.length < 7) return;
+                const timestamp = strCols[0];
+                const email = strCols[1].toLowerCase();
+                const grade = strCols[2];
+                const cls = strCols[3];
+                const rawNo = strCols[4];
+                const studentNo = parseInt(rawNo.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[^0-9]/g, ''), 10) || null;
+                const name = strCols[5];
+
+                const fullInputClass = (grade && cls) ? `${grade.includes('年') ? grade : grade + '年'}${cls.includes('組') ? cls : cls + '組'}` : (cls || grade || '1組');
+                const texts = strCols.slice(6, 6 + rep.items.length);
+
+                let mismatchDetails = [];
+                if (email && roster[email]) {
+                    const info = roster[email];
+                    if (normalizeClassStr(fullInputClass) !== normalizeClassStr(info.className)) mismatchDetails.push(`クラス(${fullInputClass} ≠ ${info.className})`);
+                    if (studentNo !== null && info.studentNo && studentNo !== info.studentNo) mismatchDetails.push(`番号(${studentNo} ≠ ${info.studentNo})`);
+                    if (name && info.name && normalizeNameStr(name) !== normalizeNameStr(info.name)) mismatchDetails.push(`氏名(${name} ≠ ${info.name})`);
+                    if (mismatchDetails.length > 0) mismatchCount++;
+                } else if (email && !roster[email]) {
+                    roster[email] = { name: name || email, className: fullInputClass, studentNo: studentNo || (Object.keys(roster).length + 1) };
+                }
+
+                const respObj = {
+                    id: 'rr_' + idx + '_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+                    email, timestamp, texts, evals: [], totalScore: 0, gradeMark: 'C', isManual: false, mismatchDetails
+                };
+                evaluateReportResponse(rep, respObj);
+                imported.push(respObj);
+            });
+
+            if (imported.length > 0) {
+                rep.responses = imported;
+                updateAllClassDropdowns();
+                updateRosterUI();
+                saveToLocalStorage();
+                renderGradingView();
+                let msg = `${imported.length}件（各${rep.items.length}項目）を一斉採点しました！`;
+                if (mismatchCount > 0) msg += `\n\n⚠️ 名簿と一致しない入力が ${mismatchCount}件 見つかりました（赤色表示）。`;
+                alert(msg);
+            } else {
+                alert('有効な7列以上のレポートデータが検出されませんでした。');
+            }
+        }
+
+        function renderGradingTable() {
+            const rep = getActiveReport();
+            const head = document.getElementById('grading-table-head');
+            const tbody = document.getElementById('grading-table-body');
+
+            head.innerHTML = `<tr>
+                <th class="p-2.5 text-center w-20">クラス/番号</th>
+                <th class="p-2.5 w-44">氏名 / メール</th>
+                ${rep.items.map((it, i) => `<th class="p-2.5 text-center min-w-[90px]">${escapeHTML(it.label.split(':')[0] || `項目${i+1}`)}</th>`).join('')}
+                <th class="p-2.5 text-center bg-brand-50 w-20">合計点</th>
+                <th class="p-2.5 text-center bg-amber-50 w-20">評価</th>
+                <th class="p-2.5 text-center w-12">削除</th>
+            </tr>`;
+
+            const emailCounts = {};
+            let mismatchCnt = 0;
+            rep.responses.forEach(r => {
+                if (r.email) emailCounts[r.email] = (emailCounts[r.email] || 0) + 1;
+                if (r.mismatchDetails && r.mismatchDetails.length > 0) mismatchCnt++;
+            });
+            const dupEmails = Object.keys(emailCounts).filter(e => emailCounts[e] > 1);
+
+            const mBox = document.getElementById('mismatch-alert-box');
+            if (mismatchCnt > 0) {
+                mBox.classList.remove('hidden');
+                document.getElementById('mismatch-count-msg').innerHTML = `名簿（①）と入力内容が一致しない生徒が <strong>${mismatchCnt}件</strong> あります（赤色表示）。`;
+            } else mBox.classList.add('hidden');
+
+            const dBox = document.getElementById('duplicate-alert-box');
+            if (dupEmails.length > 0) {
+                dBox.classList.remove('hidden');
+                document.getElementById('dup-count-msg').innerHTML = `⚠️ 重複回答が <strong>${dupEmails.length}名</strong> 検出されました。`;
+            } else dBox.classList.add('hidden');
+
+            const students = getAllStudentsOrdered(document.getElementById('grading-class-filter').value);
+            tbody.innerHTML = '';
+
+            students.forEach(s => {
+                const resps = rep.responses.filter(r => r.email === s.email);
+                resps.forEach((r, idx) => {
+                    const isMismatch = r.mismatchDetails && r.mismatchDetails.length > 0;
+                    const isDup = resps.length > 1;
+                    const tr = document.createElement('tr');
+                    tr.className = isMismatch ? 'bg-red-100/90 border-l-4 border-red-600' : isDup ? 'bg-rose-50/90 border-l-4 border-rose-500' : 'hover:bg-slate-50';
+
+                    const itemCells = rep.items.map((_, i) => {
+                        const ev = (r.evals && r.evals[i]) || { charCount: 0, kwCount: 0, subTotal: 0 };
+                        return `<td class="p-2 text-center" title="${escapeHTML(r.texts[i] || '')}">
+                            <div class="font-black text-brand-800">${ev.subTotal}点</div>
+                            <div class="text-[10px] text-slate-500">${ev.charCount}字 / KW${ev.kwCount}</div>
+                        </td>`;
+                    }).join('');
+
+                    tr.innerHTML = `
+                        <td class="p-2 text-center font-bold">${escapeHTML(s.className)}<br><span class="text-brand-700">${s.studentNo}番</span></td>
+                        <td class="p-2 font-bold">
+                            ${escapeHTML(s.name)}
+                            ${isDup ? `<span class="bg-rose-600 text-white text-[10px] px-1 rounded ml-1">重複${idx+1}</span>` : ''}
+                            ${isMismatch ? `<div class="text-[10px] text-red-700 font-bold mt-0.5">${escapeHTML(r.mismatchDetails.join(' / '))}</div>` : ''}
+                            <div class="text-[10px] text-slate-400 font-normal">${escapeHTML(s.email)}</div>
+                        </td>
+                        ${itemCells}
+                        <td class="p-2 text-center bg-brand-50/50"><input type="number" value="${r.totalScore}" onchange="setManualScore('${r.id}', this.value)" class="w-12 p-1 border rounded text-center font-black bg-white"></td>
+                        <td class="p-2 text-center bg-amber-50/50"><input type="text" value="${escapeHTML(r.gradeMark)}" onchange="setManualGrade('${r.id}', this.value)" class="w-12 p-1 border rounded text-center font-black text-amber-700 bg-white"></td>
+                        <td class="p-2 text-center"><button onclick="deleteResp('${r.id}')" class="text-rose-500 hover:text-rose-700"><i class="fa-solid fa-trash-can"></i></button></td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+            });
+        }
+
+        function setManualScore(id, val) {
+            const r = getActiveReport().responses.find(x => x.id === id);
+            if (r) { r.totalScore = parseInt(val) || 0; r.isManual = true; saveToLocalStorage(); }
+        }
+        function setManualGrade(id, val) {
+            const r = getActiveReport().responses.find(x => x.id === id);
+            if (r) { r.gradeMark = val; r.isManual = true; saveToLocalStorage(); }
+        }
+        function deleteResp(id) {
+            if (!confirm('この回答を削除しますか？')) return;
+            const rep = getActiveReport();
+            rep.responses = rep.responses.filter(x => x.id !== id);
+            saveToLocalStorage();
+            renderGradingTable();
+        }
+        function autoDeduplicateKeepLatest() {
+            const rep = getActiveReport();
+            const map = {};
+            rep.responses.forEach(r => {
+                if (!map[r.email] || !r.timestamp || new Date(r.timestamp) >= new Date(map[r.email].timestamp)) map[r.email] = r;
+            });
+            rep.responses = Object.values(map);
+            saveToLocalStorage();
+            renderGradingTable();
+        }
+
+        // --- 印刷カード描画 ---
+        function renderPrintCards() {
+            const rep = getActiveReport();
+            const students = getAllStudentsOrdered(document.getElementById('print-class-filter').value);
+            const c = document.getElementById('print-cards-container');
+            c.innerHTML = '';
+
+            students.forEach(s => {
+                const resps = rep.responses.filter(r => r.email === s.email);
+                const r = resps.length > 0 ? resps[resps.length - 1] : null;
+                if (!r) return;
+
+                const itemsHtml = rep.items.map((it, i) => {
+                    const ev = r.evals[i] || { charCount: 0, kwCount: 0, subTotal: 0 };
+                    return `<div class="border border-slate-300 rounded-lg p-2 space-y-1">
+                        <div class="flex justify-between items-center border-b border-slate-200 pb-1">
+                            <span class="font-bold text-xs text-slate-800">${escapeHTML(it.label)}</span>
+                            <span class="text-xs font-black text-brand-700">${ev.subTotal}点（${ev.charCount}字 / KW ${ev.kwCount}個）</span>
+                        </div>
+                        <p class="text-[9.5pt] leading-snug whitespace-pre-wrap break-words">${escapeHTML(r.texts[i] || '（未記入）')}</p>
+                    </div>`;
+                }).join('');
+
+                const div = document.createElement('div');
+                div.className = 'student-a4-page bg-white p-5 rounded-2xl border border-slate-300 space-y-3';
+                div.innerHTML = `
+                    <div class="space-y-3">
+                        <div class="flex justify-between items-end border-b-2 border-slate-800 pb-2">
+                            <div>
+                                <span class="text-xs font-bold text-slate-500">${escapeHTML(rep.title)}</span>
+                                <h2 class="text-xl font-black">${escapeHTML(s.className)} ${s.studentNo}番 ${escapeHTML(s.name)}</h2>
+                            </div>
+                            <div class="bg-amber-50 border-2 border-amber-300 px-3 py-1 rounded-xl text-center">
+                                <span class="text-[10px] font-bold text-amber-900 block">合計 ${r.totalScore}点</span>
+                                <span class="text-2xl font-black text-amber-600">${escapeHTML(r.gradeMark)}</span>
+                            </div>
+                        </div>
+                        <div class="space-y-2">${itemsHtml}</div>
+                    </div>
+                    <div class="text-right text-[9px] text-slate-400 border-t pt-1">発行日: ${new Date().toLocaleDateString('ja-JP')}</div>
+                `;
+                c.appendChild(div);
+            });
+        }
+
+        // --- CSV / Excel / JSON 出力 ---
+        function exportReportCSV(type) {
+            const rep = getActiveReport();
+            const students = getAllStudentsOrdered(document.getElementById('grading-class-filter').value);
+            let csv = "\uFEFFクラス,出席番号,氏名,メール,";
+            rep.items.forEach((it, i) => { csv += type === 'teacher' ? `"${it.label}点数","${it.label}記述",` : `"${it.label}記述",`; });
+            csv += "合計点,評価\n";
+            students.forEach(s => {
+                const r = rep.responses.filter(x => x.email === s.email).slice(-1)[0];
+                if (!r) return;
+                csv += `"${s.className}",${s.studentNo},"${s.name}","${s.email}",`;
+                rep.items.forEach((_, i) => {
+                    const t = (r.texts[i] || '').replace(/"/g, '""');
+                    csv += type === 'teacher' ? `${(r.evals[i] || {}).subTotal || 0},"${t}",` : `"${t}",`;
+                });
+                csv += `${r.totalScore},"${r.gradeMark}"\n`;
+            });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+            a.download = `${rep.title}_${type === 'teacher' ? '教員詳細' : '生徒用'}.csv`;
+            a.click();
+        }
+
+        function exportReportExcel() {
+            const rep = getActiveReport();
+            const students = getAllStudentsOrdered(document.getElementById('print-class-filter').value);
+            const wb = XLSX.utils.book_new();
+            students.forEach(s => {
+                const r = rep.responses.filter(x => x.email === s.email).slice(-1)[0];
+                if (!r) return;
+                const rows = [
+                    [rep.title, "", ""],
+                    ["クラス/番号", `${s.className} ${s.studentNo}番`, `氏名: ${s.name}`],
+                    ["合計点", `${r.totalScore}点`, `総合評価: ${r.gradeMark}`],
+                    [],
+                    ["項目", "点数(文字数/KW)", "記述内容"],
+                    ...rep.items.map((it, i) => {
+                        const ev = r.evals[i] || { charCount: 0, kwCount: 0, subTotal: 0 };
+                        return [it.label, `${ev.subTotal}点 (${ev.charCount}字/KW${ev.kwCount})`, r.texts[i] || ''];
+                    })
+                ];
+                const ws = XLSX.utils.aoa_to_sheet(rows);
+                ws['!cols'] = [{ wch: 24 }, { wch: 18 }, { wch: 62 }];
+                ws['!pageSetup'] = { paperSize: 9, orientation: 'portrait', fitToWidth: 1, fitToHeight: 1, fitToPage: true };
+                const sName = `${s.className}_${s.studentNo}_${s.name}`.replace(/[\\\/\?\*\[\]:]/g, '_').substring(0, 31);
+                XLSX.utils.book_append_sheet(wb, ws, sName);
+            });
+            XLSX.writeFile(wb, `${rep.title}_個人レポート.xlsx`);
+        }
+
+        function saveAllDataToFile() {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([JSON.stringify({ roster, reports }, null, 2)], { type: 'application/json' }));
+            a.download = `レポート自動採点データ_${new Date().toISOString().slice(0, 10)}.json`;
+            a.click();
+        }
+        function restoreAllDataFromFile(e) {
+            const f = e.target.files[0]; if (!f) return;
+            const r = new FileReader();
+            r.onload = evt => {
+                const obj = JSON.parse(evt.target.result);
+                if (obj.roster) roster = obj.roster;
+                if (obj.reports) reports = obj.reports;
+                if (reports.length > 0) activeReportId = reports[0].id;
+                saveToLocalStorage(); updateAllClassDropdowns(); updateRosterUI(); renderGradingView();
+                alert('データを復元しました！');
+                e.target.value = '';
+            };
+            r.readAsText(f);
+        }
+    </script>
+</body>
+</html>
