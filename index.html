@@ -153,8 +153,8 @@
                         <input type="file" id="roster-file-input" accept=".xlsx, .csv, .tsv" onchange="handleRosterFile(event)" class="hidden">
                     </div>
                     <div class="space-y-2">
-                        <label class="block text-xs font-bold text-slate-700">直接コピペ（クラス / 番号 / 氏名 / メール）</label>
-                        <textarea id="roster-paste-input" rows="5" placeholder="1年1組	1	相田 翔太	s2026001@school.ed.jp" class="w-full p-3 border border-slate-300 rounded-xl text-xs font-mono outline-none focus:ring-2 focus:ring-brand-500"></textarea>
+                        <label class="block text-xs font-bold text-slate-700">直接コピペ（学年 / クラス / 番号 / 氏名 / メール、または 学年入りクラス / 番号 / 氏名 / メール）</label>
+                        <textarea id="roster-paste-input" rows="5" placeholder="1	1	1	相田 翔太	s2026001@school.ed.jp" class="w-full p-3 border border-slate-300 rounded-xl text-xs font-mono outline-none focus:ring-2 focus:ring-brand-500"></textarea>
                         <button onclick="processRosterPastedText()" class="w-full bg-brand-600 hover:bg-brand-700 text-white font-bold py-2 rounded-xl text-xs transition">名簿テキストを登録する</button>
                     </div>
                 </div>
@@ -424,6 +424,12 @@
                 .replace(/[０-９Ａ-Ｚａ-ｚ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
                 .replace(/\s+/g, '').replace(/年/g, '-').replace(/組$/g, '').replace(/--+/g, '-');
         }
+                // 「1年6組」「1-6」「6組」から組の数字（6）だけを取り出す
+        function extractClassNum(str) {
+            const s = normalizeClassStr(str);
+            const parts = s.split('-');
+            return parts[parts.length - 1];
+        }
         function normalizeNameStr(str) {
             if (!str) return '';
             return String(str).replace(/[\s ]+/g, '').toLowerCase();
@@ -475,24 +481,58 @@
                 const strCols = cols.map(c => c == null ? '' : String(c).trim());
                 if (strCols.every(c => !c)) return;
                 const lineStr = strCols.join(' ');
-                if (idx === 0 && (lineStr.includes('メール') || lineStr.includes('氏名') || lineStr.includes('クラス'))) return;
+                if (idx === 0 && (lineStr.includes('メール') || lineStr.includes('氏名') || lineStr.toLowerCase().includes('email') || lineStr.toLowerCase().includes('name') || lineStr.includes('クラス') || lineStr.includes('学年') || lineStr.includes('番号'))) {
+                    return;
+                }
 
                 const emailIdx = strCols.findIndex(c => c.includes('@'));
                 if (emailIdx === -1) return;
                 const email = strCols[emailIdx].toLowerCase();
-                strCols.splice(emailIdx, 1);
-                const rest = strCols.filter(Boolean);
 
-                let name = '', className = '', studentNo = null;
-                rest.forEach(col => {
-                    if (!studentNo && /^\d{1,3}$/.test(col)) studentNo = parseInt(col, 10);
-                    else if (!className && (col.includes('組') || col.includes('年') || /^[1-9]-[1-9]$/.test(col))) className = col;
-                    else if (!name) name = col;
-                });
-                roster[email] = { name: name || email, className: className || '1組', studentNo: studentNo || (Object.keys(roster).length + 1) };
+                let className = '', studentNo = null, name = '';
+                const toHalf = s => s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+
+                if (emailIdx >= 4) {
+                    // 5列パターン: 学年 / 組 / 番号 / 氏名 / メール
+                    const rawGrade = toHalf(strCols[0]);
+                    const rawClass = toHalf(strCols[1]);
+                    const g = rawGrade ? (rawGrade.includes('年') ? rawGrade : rawGrade + '年') : '';
+                    const c = rawClass ? (rawClass.includes('組') ? rawClass : rawClass + '組') : '';
+                    className = `${g}${c}`;
+                    studentNo = parseInt(toHalf(strCols[2]).replace(/[^0-9]/g, ''), 10) || null;
+                    name = strCols[3];
+                } else if (emailIdx === 3) {
+                    // 4列パターン: クラス(例: 1年6組) / 番号 / 氏名 / メール
+                    className = strCols[0];
+                    studentNo = parseInt(toHalf(strCols[1]).replace(/[^0-9]/g, ''), 10) || null;
+                    name = strCols[2];
+                } else {
+                    const restCols = [...strCols];
+                    restCols.splice(emailIdx, 1);
+                    restCols.filter(Boolean).forEach(col => {
+                        if (!studentNo && /^\d{1,3}$/.test(toHalf(col))) {
+                            studentNo = parseInt(toHalf(col), 10);
+                        } else if (!className && (col.includes('組') || col.includes('年') || col.includes('クラス') || /^[1-9][A-Z]$/i.test(col) || /^[1-9]-[1-9]$/.test(col))) {
+                            className = col;
+                        } else if (!name) {
+                            name = col;
+                        } else if (!className) {
+                            className = col;
+                        }
+                    });
+                }
+
+                roster[email] = {
+                    name: name || email,
+                    className: className || '1組',
+                    studentNo: studentNo || (Object.keys(roster).length + 1)
+                };
                 count++;
             });
-            updateAllClassDropdowns(); updateRosterUI(); saveToLocalStorage();
+
+            updateAllClassDropdowns();
+            updateRosterUI();
+            saveToLocalStorage();
             return count;
         }
 
